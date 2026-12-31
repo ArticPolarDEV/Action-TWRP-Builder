@@ -63,20 +63,87 @@ jobs:
           swap-size-gb: 12
 
       - name: Building recovery
+        id: build_recovery
         working-directory: workspace
         run: |
           source build/envsetup.sh
           export ALLOW_MISSING_DEPENDENCIES=true
           lunch "${MAKEFILE_NAME}-eng" && mka "${BUILD_TARGET}image" -j$(nproc --all)
 
-      - name: Listar maiores arquivos do ramdisk
-        if: failure()
+      - name: Clean trashes and repack boot.img (gzip -9)
+        id: repack_slim
+        if: failure() && steps.build_recovery.outcome == 'failure'
+        working-directory: workspace
+        run: |
+          OUT="out/target/product/${{ env.DEVICE_NAME }}"
+          HOST_BIN="out/host/linux-x86/bin"
+          MAX_SIZE=$((33554432 - 69632))
+
+          if [ ! -d "$OUT/recovery/root" ]; then
+            echo "recovery/root not found; the failure occurred before the ramdisk was mounted."
+            exit 1
+          fi
+
+          echo "=== Removing extras that do not affect decryption ==="
+          rm -fv \
+            "$OUT/recovery/root/system/bin/update_engine_sideload" \
+            "$OUT/recovery/root/system/lib64/libchrome.so" \
+            "$OUT/recovery/root/system/bin/magiskboot" \
+            "$OUT/recovery/root/system/bin/bash" \
+            "$OUT/recovery/root/system/lib64/libclang_rt.ubsan_standalone-aarch64-android.so" \
+            "$OUT/recovery/root/first_stage_ramdisk/system/bin/snapuserd" \
+            "$OUT/recovery/root/vendor/lib64/android.hardware.keymaster@3.0.so" \
+            "$OUT/recovery/root/vendor/lib64/android.hardware.keymaster@4.0.so" \
+            "$OUT/recovery/root/system/bin/exfat-fuse"
+
+          echo "=== Repacking ramdisk with gzip -9 ==="
+          (cd "$OUT/recovery/root" && find . | cpio -o -H newc --quiet | gzip -9 > "$OLDPWD/$OUT/ramdisk-recovery.img")
+
+          echo "=== Mounting boot.img ==="
+          "$HOST_BIN/mkbootimg" \
+            --kernel "$OUT/kernel" \
+            --ramdisk "$OUT/ramdisk-recovery.img" \
+            --cmdline "bootopt=64S3,32N2,64N2 buildvariant=user twrpfastboot=1 buildvariant=eng" \
+            --base 0x40078000 \
+            --pagesize 2048 \
+            --os_version 12 \
+            --os_patch_level 2025-12-01 \
+            --header_version 2 \
+            --ramdisk_offset 0x11a88000 \
+            --tags_offset 0x07808000 \
+            --dtb_offset 0x07808000 \
+            --dtb "device/multilaser/${{ env.DEVICE_NAME }}/prebuilt/dtb.img" \
+            --output "$OUT/boot.img"
+
+          SIZE=$(stat -c "%s" "$OUT/boot.img")
+          echo "kernel:   $(stat -c "%s" "$OUT/kernel") bytes"
+          echo "ramdisk:  $(stat -c "%s" "$OUT/ramdisk-recovery.img") bytes"
+          echo "boot.img: $SIZE / $MAX_SIZE bytes"
+
+          if [ "$SIZE" -gt "$MAX_SIZE" ]; then
+            echo "ERROR: still exceeds in $((SIZE - MAX_SIZE)) bytes!"
+            exit 1
+          fi
+
+          echo "=== Applying footer AVB ==="
+          "$HOST_BIN/avbtool" add_hash_footer \
+            --image "$OUT/boot.img" \
+            --partition_size 33554432 \
+            --partition_name boot \
+            --prop com.android.build.boot.fingerprint:"$(cat "$OUT/build_fingerprint.txt")" \
+            --prop com.android.build.boot.os_version:12
+
+          echo "SUCCESS: final boot.img generated with $(stat -c "%s" "$OUT/boot.img") bytes."
+
+      - name: List the largest files on the ramdisk
+        if: failure() && steps.repack_slim.outcome == 'failure'
         working-directory: workspace
         run: |
           ls -lh out/target/product/${{ env.DEVICE_NAME }}/kernel out/target/product/${{ env.DEVICE_NAME }}/ramdisk-recovery.img || true
           find out/target/product/${{ env.DEVICE_NAME }}/recovery/root -type f -printf '%s %p\n' | sort -nr | head -n 50
 
       - name: Upload to Release
+        if: always() && (steps.build_recovery.outcome == 'success' || steps.repack_slim.outcome == 'success')
         uses: softprops/action-gh-release@v1
         with:
           files: workspace/out/target/product/${{ env.DEVICE_NAME }}/${{ env.BUILD_TARGET }}.img
