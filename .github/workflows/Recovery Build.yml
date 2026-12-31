@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       MANIFEST_URL:
-        description: 'MANIFEST_URL (if want to use SSH keys, use git@github.com:XXXXX)'
+        description: 'MANIFEST_URL'
         required: true
         default: 'https://github.com/minimal-manifest-twrp/platform_manifest_twrp_aosp'
       MANIFEST_BRANCH:
@@ -12,36 +12,37 @@ on:
         required: true
         default: 'twrp-12.1'
       DEVICE_TREE_URL:
-        description: 'DEVICE_TREE_URL (e.g. https://github.com/ZH-XiJun/twrp_device_coolpad_CP23NV3)'
+        description: 'DEVICE_TREE_URL'
         required: true
-        default: 'https://github.com/ZH-XiJun/twrp_device_coolpad_CP23NV3'
+        default: 'https://github.com/ArticPolarDEV/android_device_multilaser_ML_SO0V_M8_4G'
       DEVICE_TREE_BRANCH:
-        description: 'DEVICE_TREE_BRANCH (leave blank to use default branch)'
+        description: 'DEVICE_TREE_BRANCH'
         required: false
         default: ''
       DEVICE_PATH:
-        description: 'DEVICE_PATH (leave blank to auto-derive from DEVICE_TREE_URL)'
+        description: 'DEVICE_PATH'
         required: false
-        default: ''
+        default: 'device/multilaser/ML_SO0V_M8_4G'
       COMMON_TREE_URL:
-        description: 'COMMON_TREE_URL (if no common tree, leave blank)'
+        description: 'COMMON_TREE_URL'
         required: false
+        default: ''
       COMMON_PATH:
-        description: 'COMMON_PATH (if no common tree, leave blank)'
+        description: 'COMMON_PATH'
         required: false
+        default: ''
       DEVICE_NAME:
-        description: 'DEVICE_NAME (leave blank to auto-derive from DEVICE_TREE_URL)'
+        description: 'DEVICE_NAME'
         required: false
-        default: ''
+        default: 'ML_SO0V_M8_4G'
       MAKEFILE_NAME:
-        description: 'MAKEFILE_NAME (leave blank to auto-derive from DEVICE_TREE_URL)'
+        description: 'MAKEFILE_NAME'
         required: false
-        default: ''
+        default: 'omni_ML_SO0V_M8_4G'
       BUILD_TARGET:
         description: 'BUILD_TARGET'
         required: true
-        default: 'vendorboot'
-
+        default: 'boot'
 jobs:
   build:
     if: github.event.repository.owner.id == github.event.sender.id
