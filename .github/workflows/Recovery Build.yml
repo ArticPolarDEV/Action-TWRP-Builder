@@ -69,6 +69,13 @@ jobs:
           export ALLOW_MISSING_DEPENDENCIES=true
           lunch "${MAKEFILE_NAME}-eng" && mka "${BUILD_TARGET}image" -j$(nproc --all)
 
+      - name: Listar maiores arquivos do ramdisk
+        if: failure()
+        working-directory: workspace
+        run: |
+          ls -lh out/target/product/${{ env.DEVICE_NAME }}/kernel out/target/product/${{ env.DEVICE_NAME }}/ramdisk-recovery.img || true
+          find out/target/product/${{ env.DEVICE_NAME }}/recovery/root -type f -printf '%s %p\n' | sort -nr | head -n 50
+
       - name: Upload to Release
         uses: softprops/action-gh-release@v1
         with:
