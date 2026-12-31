@@ -26,7 +26,7 @@ jobs:
       - name: Prepare the environment
         run: |
           sudo apt update
-          sudo apt -y install gperf gcc-multilib gcc-10-multilib g++-multilib g++-10-multilib libc6-dev lib32ncurses-dev x11proto-core-dev libx11-dev tree lib32z-dev libgl1-mesa-dev libxml2-utils xsltproc bc ccache lib32readline-dev lib32z1-dev liblz4-tool libncurses-dev libsdl1.2-dev libwxgtk3.0-gtk3-dev libxml2 lzop pngcrush schedtool squashfs-tools imagemagick libbz2-dev lzma ncftp qemu-user-static libstdc++-10-dev python3
+          sudo apt -y install pigz gperf gcc-multilib gcc-10-multilib g++-multilib g++-10-multilib libc6-dev lib32ncurses-dev x11proto-core-dev libx11-dev tree lib32z-dev libgl1-mesa-dev libxml2-utils xsltproc bc ccache lib32readline-dev lib32z1-dev liblz4-tool libncurses-dev libsdl1.2-dev libwxgtk3.0-gtk3-dev libxml2 lzop pngcrush schedtool squashfs-tools imagemagick libbz2-dev lzma ncftp qemu-user-static libstdc++-10-dev python3
 
       - name: Install OpenJDK
         uses: actions/setup-java@v3
@@ -70,7 +70,7 @@ jobs:
           export ALLOW_MISSING_DEPENDENCIES=true
           lunch "${MAKEFILE_NAME}-eng" && mka "${BUILD_TARGET}image" -j$(nproc --all)
 
-      - name: Clean trashes and repack boot.img (gzip -9)
+      - name: Strip extras and repack boot.img (pigz -11)
         id: repack_slim
         if: failure() && steps.build_recovery.outcome == 'failure'
         working-directory: workspace
@@ -80,9 +80,16 @@ jobs:
           MAX_SIZE=$((33554432 - 69632))
 
           if [ ! -d "$OUT/recovery/root" ]; then
-            echo "recovery/root not found; the failure occurred before the ramdisk was mounted."
+            echo "recovery/root not found; build failed before ramdisk assembly."
             exit 1
           fi
+
+          echo "=== Applying ICU stub (keeping keystore2/crypto) ==="
+          cp -fv "device/multilaser/${{ env.DEVICE_NAME }}/stub/libandroidicu_stub.so" \
+            "$OUT/recovery/root/system/lib64/libandroidicu.so"
+          rm -fv \
+            "$OUT/recovery/root/system/lib64/libicui18n.so" \
+            "$OUT/recovery/root/system/lib64/libicuuc.so"
 
           echo "=== Removing extras that do not affect decryption ==="
           rm -fv \
@@ -94,12 +101,18 @@ jobs:
             "$OUT/recovery/root/first_stage_ramdisk/system/bin/snapuserd" \
             "$OUT/recovery/root/vendor/lib64/android.hardware.keymaster@3.0.so" \
             "$OUT/recovery/root/vendor/lib64/android.hardware.keymaster@4.0.so" \
-            "$OUT/recovery/root/system/bin/exfat-fuse"
+            "$OUT/recovery/root/system/bin/exfat-fuse" \
+            "$OUT/recovery/root/system/bin/me.twrp.twrpapp.apk" \
+            "$OUT/recovery/root/system/bin/privapp-permissions-twrpapp.xml" \
+            "$OUT/recovery/root/system/bin/ozip_decrypt" \
+            "$OUT/recovery/root/system/bin/charger" \
+            "$OUT/recovery/root/system/bin/simg2img" \
+            "$OUT/recovery/root/system/bin/bu"
 
-          echo "=== Repacking ramdisk with gzip -9 ==="
-          (cd "$OUT/recovery/root" && find . | cpio -o -H newc --quiet | gzip -9 > "$OLDPWD/$OUT/ramdisk-recovery.img")
+          echo "=== Repacking ramdisk with pigz -11 ==="
+          (cd "$OUT/recovery/root" && find . | cpio -o -H newc --quiet | pigz -11 > "$OLDPWD/$OUT/ramdisk-recovery.img")
 
-          echo "=== Mounting boot.img ==="
+          echo "=== Building boot.img ==="
           "$HOST_BIN/mkbootimg" \
             --kernel "$OUT/kernel" \
             --ramdisk "$OUT/ramdisk-recovery.img" \
@@ -121,11 +134,11 @@ jobs:
           echo "boot.img: $SIZE / $MAX_SIZE bytes"
 
           if [ "$SIZE" -gt "$MAX_SIZE" ]; then
-            echo "ERROR: still exceeds in $((SIZE - MAX_SIZE)) bytes!"
+            echo "ERROR: still exceeds limit by $((SIZE - MAX_SIZE)) bytes!"
             exit 1
           fi
 
-          echo "=== Applying footer AVB ==="
+          echo "=== Adding AVB footer ==="
           "$HOST_BIN/avbtool" add_hash_footer \
             --image "$OUT/boot.img" \
             --partition_size 33554432 \
