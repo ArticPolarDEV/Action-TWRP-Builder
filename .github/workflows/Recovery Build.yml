@@ -18,7 +18,7 @@ on:
       DEVICE_TREE_BRANCH:
         description: 'DEVICE_TREE_BRANCH'
         required: false
-        default: ''
+        default: 'twrp-compat'
       DEVICE_PATH:
         description: 'DEVICE_PATH'
         required: false
@@ -199,9 +199,6 @@ jobs:
         export ALLOW_MISSING_DEPENDENCIES=true
         lunch ${{ steps.device_info.outputs.makefile_name }}-eng && make clean && mka ${{ github.event.inputs.BUILD_TARGET }}image -j$(nproc --all)
       working-directory: ${{ steps.pwd.outputs.workspace-folder }}
-
-    - name: Setup tmate session
-      uses: mxschmitt/action-tmate@v3
 
     - name: Upload to Release
       uses: softprops/action-gh-release@v1
