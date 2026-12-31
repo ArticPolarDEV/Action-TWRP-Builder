@@ -2,47 +2,17 @@ name: Recovery Build
 
 on:
   workflow_dispatch:
-    inputs:
-      MANIFEST_URL:
-        description: 'MANIFEST_URL'
-        required: true
-        default: 'https://github.com/minimal-manifest-twrp/platform_manifest_twrp_aosp'
-      MANIFEST_BRANCH:
-        description: 'MANIFEST_BRANCH'
-        required: true
-        default: 'twrp-12.1'
-      DEVICE_TREE_URL:
-        description: 'DEVICE_TREE_URL'
-        required: true
-        default: 'https://github.com/ArticPolarDEV/android_device_multilaser_ML_SO0V_M8_4G'
-      DEVICE_TREE_BRANCH:
-        description: 'DEVICE_TREE_BRANCH'
-        required: false
-        default: 'twrp-compat'
-      DEVICE_PATH:
-        description: 'DEVICE_PATH'
-        required: false
-        default: 'device/multilaser/ML_SO0V_M8_4G'
-      COMMON_TREE_URL:
-        description: 'COMMON_TREE_URL'
-        required: false
-        default: ''
-      COMMON_PATH:
-        description: 'COMMON_PATH'
-        required: false
-        default: ''
-      DEVICE_NAME:
-        description: 'DEVICE_NAME'
-        required: false
-        default: 'ML_SO0V_M8_4G'
-      MAKEFILE_NAME:
-        description: 'MAKEFILE_NAME'
-        required: false
-        default: 'omni_ML_SO0V_M8_4G'
-      BUILD_TARGET:
-        description: 'BUILD_TARGET'
-        required: true
-        default: 'boot'
+
+env:
+  MANIFEST_URL: 'https://github.com/minimal-manifest-twrp/platform_manifest_twrp_aosp'
+  MANIFEST_BRANCH: 'twrp-12.1'
+  DEVICE_TREE_URL: 'https://github.com/ArticPolarDEV/android_device_multilaser_ML_SO0V_M8_4G'
+  DEVICE_TREE_BRANCH: 'twrp-compat'
+  DEVICE_PATH: 'device/multilaser/ML_SO0V_M8_4G'
+  DEVICE_NAME: 'ML_SO0V_M8_4G'
+  MAKEFILE_NAME: 'omni_ML_SO0V_M8_4G'
+  BUILD_TARGET: 'boot'
+
 jobs:
   build:
     if: github.event.repository.owner.id == github.event.sender.id
@@ -50,168 +20,64 @@ jobs:
     permissions:
       contents: write
     steps:
-    # You might want to Checkout your repo first, but not mandatory
-    - name: Check Out
-      uses: actions/checkout@v7
-    # Cleanup The Actions Workspace Using Custom Composite Run Actions
-    - name: Cleanup
-      uses: rokibhasansagar/slimhub_actions@main
-      # That's it! Now use your normal steps
+      - name: Cleanup
+        uses: rokibhasansagar/slimhub_actions@main
 
-    # Moved up (was after "Clone common tree"): the parsed MAKEFILE_NAME needs
-    # the twrp/omni prefix, so the tree type must be known before parsing.
-    - name: Check Build Tree
-      uses: haya14busa/action-cond@v1
-      id: buildtree
-      with:
-        cond: ${{ github.event.inputs.MANIFEST_BRANCH == 'twrp-11' || github.event.inputs.MANIFEST_BRANCH == 'twrp-12.1' }}
-        if_true: twrp
-        if_false: omni
+      - name: Prepare the environment
+        run: |
+          sudo apt update
+          sudo apt -y install gperf gcc-multilib gcc-10-multilib g++-multilib g++-10-multilib libc6-dev lib32ncurses-dev x11proto-core-dev libx11-dev tree lib32z-dev libgl1-mesa-dev libxml2-utils xsltproc bc ccache lib32readline-dev lib32z1-dev liblz4-tool libncurses-dev libsdl1.2-dev libwxgtk3.0-gtk3-dev libxml2 lzop pngcrush schedtool squashfs-tools imagemagick libbz2-dev lzma ncftp qemu-user-static libstdc++-10-dev python3
 
-    - name: Parse device info
-      id: device_info
-      run: |
-        URL="${{ github.event.inputs.DEVICE_TREE_URL }}"
-        # Extract repo name from URL (strip path and .git suffix)
-        REPO_NAME=$(echo "$URL" | sed 's|.*/||; s|\.git$||')
+      - name: Install OpenJDK
+        uses: actions/setup-java@v3
+        with:
+          distribution: 'zulu'
+          java-version: '8'
 
-        # Pattern: twrp_device_MANUFACTURER_CODENAME
-        # Strip "twrp_device_" prefix, then split remaining by first underscore
-        REST=$(echo "$REPO_NAME" | sed 's/^twrp_device_//')
-        MANUFACTURER=$(echo "$REST" | cut -d'_' -f1)
-        CODENAME=$(echo "$REST" | cut -d'_' -f2-)
+      - name: Install repo
+        run: |
+          mkdir -p ~/bin
+          curl https://storage.googleapis.com/git-repo-downloads/repo > ~/bin/repo
+          chmod a+x ~/bin/repo
+          sudo ln -sf ~/bin/repo /usr/bin/repo
 
-        # Use explicit value if provided, otherwise derive
-        DEVICE_NAME="${{ github.event.inputs.DEVICE_NAME }}"
-        MAKEFILE_NAME="${{ github.event.inputs.MAKEFILE_NAME }}"
-        DEVICE_PATH="${{ github.event.inputs.DEVICE_PATH }}"
+      - name: Initialize repo
+        run: |
+          mkdir workspace
+          cd workspace
+          git config --global user.name "ArticPolarDEV"
+          git config --global user.email "articpolardev@users.noreply.github.com"
+          repo init --depth=1 -u "$MANIFEST_URL" -b "$MANIFEST_BRANCH"
 
-        [ -z "$DEVICE_NAME" ] && DEVICE_NAME="$CODENAME"
-        [ -z "$MAKEFILE_NAME" ] && MAKEFILE_NAME="${{ steps.buildtree.outputs.value }}_${CODENAME}"
-        [ -z "$DEVICE_PATH" ] && DEVICE_PATH="device/${MANUFACTURER}/${CODENAME}"
+      - name: Repo Sync
+        working-directory: workspace
+        run: repo sync -j$(nproc --all) --force-sync
 
-        echo "::group::Parsed Device Info"
-        echo "  Repo name:    ${REPO_NAME}"
-        echo "  Manufacturer: ${MANUFACTURER}"
-        echo "  Codename:     ${CODENAME}"
-        echo "  DEVICE_NAME   → ${DEVICE_NAME}"
-        echo "  MAKEFILE_NAME → ${MAKEFILE_NAME}"
-        echo "  DEVICE_PATH   → ${DEVICE_PATH}"
-        echo "::endgroup::"
+      - name: Clone device tree
+        working-directory: workspace
+        run: git clone "$DEVICE_TREE_URL" -b "$DEVICE_TREE_BRANCH" "./$DEVICE_PATH"
 
-        echo "device_name=${DEVICE_NAME}" >> $GITHUB_OUTPUT
-        echo "makefile_name=${MAKEFILE_NAME}" >> $GITHUB_OUTPUT
-        echo "device_path=${DEVICE_PATH}" >> $GITHUB_OUTPUT
+      - name: Set Swap Space
+        uses: pierotofy/set-swap-space@master
+        with:
+          swap-size-gb: 12
 
-    - name: Display Run Parameters
-      run: |
-        echo "::group::User Environment Variables"
-        echo "Manifest URL: ${{ github.event.inputs.MANIFEST_URL }}"
-        echo "Manifest Branch: ${{ github.event.inputs.MANIFEST_BRANCH }}"
-        echo "Device Tree URL: ${{ github.event.inputs.DEVICE_TREE_URL }}"
-        echo "Device Tree Branch: ${{ github.event.inputs.DEVICE_TREE_BRANCH }}"
-        echo "Device Path: ${{ steps.device_info.outputs.device_path }}"
-        echo "Device Name: ${{ steps.device_info.outputs.device_name }}"
-        echo "Makefile Name: ${{ steps.device_info.outputs.makefile_name }}"
-        echo "Build Target: ${{ github.event.inputs.BUILD_TARGET }}.img"
-        echo "::endgroup::"
+      - name: Building recovery
+        working-directory: workspace
+        run: |
+          source build/envsetup.sh
+          export ALLOW_MISSING_DEPENDENCIES=true
+          lunch "${MAKEFILE_NAME}-eng" && mka "${BUILD_TARGET}image" -j$(nproc --all)
 
-    - name: Prepare the environment
-      run: |
-        sudo apt update
-        sudo apt -y upgrade
-        sudo apt -y install gperf gcc-multilib gcc-10-multilib g++-multilib g++-10-multilib libc6-dev lib32ncurses-dev x11proto-core-dev libx11-dev tree lib32z-dev libgl1-mesa-dev libxml2-utils xsltproc bc ccache lib32readline-dev lib32z1-dev liblz4-tool libncurses-dev libsdl1.2-dev libwxgtk3.2-dev libxml2 lzop pngcrush schedtool squashfs-tools imagemagick libbz2-dev lzma ncftp qemu-user-static libstdc++-10-dev python3
-
-    - name: Install OpenJDK
-      uses: actions/setup-java@v3
-      with:
-        distribution: 'zulu'
-        java-version: '8'
-
-    - name: Setup SSH Keys
-      if: ${{ startsWith(github.event.inputs.MANIFEST_URL, 'git@github.com') || 
-          startsWith(github.event.inputs.DEVICE_TREE_URL, 'git@github.com') ||
-          startsWith(github.event.inputs.COMMON_TREE_URL, 'git@github.com') }}
-      uses: webfactory/ssh-agent@v0.5.4
-      with:
-          ssh-private-key: |
-            ${{ secrets.SSH_PRIVATE_KEY }}
-
-
-    - name: Install repo
-      run: |
-        mkdir ~/bin
-        curl https://storage.googleapis.com/git-repo-downloads/repo > ~/bin/repo
-        chmod a+x ~/bin/repo
-        sudo ln -sf ~/bin/repo /usr/bin/repo
-      
-    - name: Initialize repo
-      run: |
-        mkdir workspace
-        cd workspace
-        echo "workspace-folder=$(pwd)" >> $GITHUB_OUTPUT
-        git config --global user.name "Nico170420"
-        git config --global user.email "b170420nc@gmail.com"
-        repo init --depth=1 -u ${{ github.event.inputs.MANIFEST_URL }} -b ${{ github.event.inputs.MANIFEST_BRANCH }}
-      id: pwd
-          
-    - name: Repo Sync
-      run: |
-        repo sync -j$(nproc --all) --force-sync
-      working-directory: workspace
-      
-    - name: Clone device tree
-      run: |
-        if [ -z "${{ github.event.inputs.DEVICE_TREE_BRANCH }}" ]; then
-          git clone ${{ github.event.inputs.DEVICE_TREE_URL }} ./${{ steps.device_info.outputs.device_path }}
-        else
-          git clone ${{ github.event.inputs.DEVICE_TREE_URL }} -b ${{ github.event.inputs.DEVICE_TREE_BRANCH }} ./${{ steps.device_info.outputs.device_path }}
-        fi
-      working-directory: ${{ steps.pwd.outputs.workspace-folder }}
-
-    - name: Clone common tree
-      if: |
-        github.event.inputs.COMMON_TREE_URL != null
-        && github.event.inputs.COMMON_PATH != null
-      run: |
-        if [ -z "${{ github.event.inputs.DEVICE_TREE_BRANCH }}" ]; then
-          git clone ${{ github.event.inputs.COMMON_TREE_URL }} ./${{ github.event.inputs.COMMON_PATH }}
-        else
-          git clone ${{ github.event.inputs.COMMON_TREE_URL }} -b ${{ github.event.inputs.DEVICE_TREE_BRANCH }} ./${{ github.event.inputs.COMMON_PATH }}
-        fi
-      working-directory: ${{ steps.pwd.outputs.workspace-folder }}
-
-    - name: Sync Device Dependencies
-      run: |
-        bash ${GITHUB_WORKSPACE}/scripts/convert.sh ${{ steps.device_info.outputs.device_path }}/${{ steps.buildtree.outputs.value }}.dependencies
-        repo sync -j$(nproc --all)
-      working-directory: ${{ steps.pwd.outputs.workspace-folder }}
-      continue-on-error: true
-
-    - name: Set Swap Space
-      uses: pierotofy/set-swap-space@master
-      with:
-        swap-size-gb: 12
-
-    - name: Building recovery
-      run: |
-        source build/envsetup.sh
-        export ALLOW_MISSING_DEPENDENCIES=true
-        lunch ${{ steps.device_info.outputs.makefile_name }}-eng && make clean && mka ${{ github.event.inputs.BUILD_TARGET }}image -j$(nproc --all)
-      working-directory: ${{ steps.pwd.outputs.workspace-folder }}
-
-    - name: Upload to Release
-      uses: softprops/action-gh-release@v1
-      with:
-        files: | 
-          workspace/out/target/product/${{ steps.device_info.outputs.device_name }}/${{ github.event.inputs.BUILD_TARGET }}.img
-          workspace/out/target/product/${{ steps.device_info.outputs.device_name }}/*.zip
-          workspace/out/target/product/${{ steps.device_info.outputs.device_name }}/*vendor*.img
-        name: ${{ steps.device_info.outputs.device_name }}-${{ github.run_id }}
-        tag_name: ${{ github.run_id }}
-        body: |
-          Manifest: ${{ github.event.inputs.MANIFEST_BRANCH }}
-          Device: ${{ steps.device_info.outputs.device_name }}
-          Target: ${{ github.event.inputs.BUILD_TARGET }}.img
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Upload to Release
+        uses: softprops/action-gh-release@v1
+        with:
+          files: workspace/out/target/product/${{ env.DEVICE_NAME }}/${{ env.BUILD_TARGET }}.img
+          name: ${{ env.DEVICE_NAME }}-${{ github.run_id }}
+          tag_name: ${{ github.run_id }}
+          body: |
+            Manifest: ${{ env.MANIFEST_BRANCH }}
+            Device: ${{ env.DEVICE_NAME }}
+            Target: ${{ env.BUILD_TARGET }}.img
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
